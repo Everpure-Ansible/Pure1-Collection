@@ -46,8 +46,6 @@ options:
     description:
       - Names of users whose records are left out, matched without regard to
         case. No user is left out when it is not set or empty.
-      - A name with a single quote fails the task, because Pure1 cannot leave
-        such a user out.
       - Mutually exclusive with I(user). A task that gives both options
         fails, also when I(exclude_users) is an empty list.
     type: list
@@ -64,8 +62,6 @@ options:
         those with any subcommand when it is not set or empty.
       - A value must be the whole subcommand. I(subcommand_contains) also
         finds a subcommand of several words, such as C(snapshot destroy).
-      - Several values of which one holds a single quote fail the task,
-        because Pure1 cannot filter on them. One such value alone works.
       - Mutually exclusive with I(subcommand_contains). A task that gives
         both options fails, also when I(subcommand) is an empty list.
     type: list
@@ -74,8 +70,6 @@ options:
     description:
       - One text, matched without regard to case. Only the records whose
         subcommand holds this text are returned.
-      - A text with a single quote fails the task, because Pure1 cannot
-        search for it.
       - Mutually exclusive with I(subcommand). A task that gives both
         options fails, also when I(subcommand) is an empty list.
     type: str
@@ -84,8 +78,6 @@ options:
       - One text, such as the name of a volume, a host or a pod, matched
         without regard to case. Only the records whose arguments hold this
         text are returned.
-      - A text with a single quote fails the task, because Pure1 cannot
-        search for it.
     type: str
   window:
     description:
@@ -351,16 +343,13 @@ from ansible_collections.everpure.pure1.plugins.module_utils.pure1 import (
 # order total, which the pages after the first need: Pure1 gives no
 # continuation token for a sorted listing.
 NEWEST_FIRST = ["time-", "id"]
-QUOTE = "'"
 
 
 def check_options(module):
     """Fail the task for a value that the argument spec cannot refuse
 
-    Pure1 answers HTTP 500 to a filter on audit records that holds a single
-    quote in a text to search for, in a value to leave out, or in one of
-    several values of a field. No other form of such a filter is answered,
-    so the task fails here, before any request.
+    A limit that is null or below 0, a text that is empty and a list that
+    holds an empty value fail the task here, before any request.
     """
     params = module.params
     limit = params["limit"]
@@ -374,24 +363,6 @@ def check_options(module):
     for option in ("exclude_users", "subcommand"):
         if "" in (params[option] or []):
             module.fail_json(msg="{0} must not hold an empty value.".format(option))
-    if any(QUOTE in user for user in params["exclude_users"] or []):
-        module.fail_json(
-            msg="Pure1 cannot leave a user whose name holds a single quote out "
-            "of the audit records: exclude_users must not hold such a name."
-        )
-    subcommands = set(params["subcommand"] or [])
-    if len(subcommands) > 1 and any(QUOTE in value for value in subcommands):
-        module.fail_json(
-            msg="Pure1 cannot filter audit records on several values when one "
-            "of them holds a single quote: give subcommand one such value "
-            "alone, which works."
-        )
-    for option in ("subcommand_contains", "arguments"):
-        if QUOTE in (params[option] or ""):
-            module.fail_json(
-                msg="Pure1 cannot search audit records for a text that holds a "
-                "single quote: {0} must not hold one.".format(option)
-            )
 
 
 def time_range(module):

@@ -9,6 +9,7 @@ __metaclass__ = type
 
 import inspect
 import time
+from unittest.mock import call
 
 import pytest
 import yaml
@@ -158,8 +159,13 @@ class TestPure1AlertsMain:
 
         module.fail_json.assert_not_called()
         module.exit_json.assert_called_once_with(changed=False, alert_info={})
-        # the array is not looked up: this call is the check get_pure1 makes
-        pure1_client.get_arrays.assert_called_once_with(limit=0)
+        # after the check get_pure1 makes the array is looked up: the preset
+        # answer of get_arrays holds no array, so Pure1 does not know it
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='foo'"),
+        ]
+        module.warn.assert_called_once_with("Array foo is not known to Pure1.")
 
     def test_no_alerts_for_all_appliances_gives_an_empty_result(self, pure1_client):
         pure1_client.get_alerts.return_value = valid_response([])
@@ -386,6 +392,139 @@ class TestPure1AlertsMain:
         module.exit_json.assert_called_once_with(
             changed=False, alert_info={0: dict(ROW, appliance_name=None)}
         )
+
+
+class TestApplianceThatPure1DoesNotKnow:
+    """No alert for the name of the task asks Pure1 for an array of that name."""
+
+    @pytest.mark.parametrize(
+        "name, alert_filter, name_filter, warning",
+        [
+            pytest.param(
+                "myarray",
+                "arrays.name='myarray' and severity='critical' and state='open'",
+                "name='myarray'",
+                "Array myarray is not known to Pure1.",
+                id="plain",
+            ),
+            pytest.param(
+                "o'brien",
+                "arrays.name='o\\'brien' and severity='critical' and state='open'",
+                "name='o\\'brien'",
+                "Array o'brien is not known to Pure1.",
+                id="single quote",
+            ),
+            pytest.param(
+                "back\\slash",
+                "arrays.name='back\\\\slash' and severity='critical' and state='open'",
+                "name='back\\\\slash'",
+                "Array back\\slash is not known to Pure1.",
+                id="backslash",
+            ),
+        ],
+    )
+    def test_unknown_name_gives_an_empty_result_and_a_warning(
+        self, pure1_client, name, alert_filter, name_filter, warning
+    ):
+        pure1_client.get_alerts.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [valid_response(), valid_response([])]
+
+        module = run_main(pure1_alerts, name=name, severity="critical")
+
+        pure1_client.get_alerts.assert_called_once_with(filter=alert_filter)
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter=name_filter),
+        ]
+        module.warn.assert_called_once_with(warning)
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(changed=False, alert_info={})
+
+    def test_unknown_name_is_looked_up_in_check_mode(self, pure1_client):
+        pure1_client.get_alerts.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [valid_response(), valid_response([])]
+
+        module = run_main(
+            pure1_alerts, check_mode=True, name="myarray", severity="warning"
+        )
+
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_called_once_with("Array myarray is not known to Pure1.")
+        module.exit_json.assert_called_once_with(changed=False, alert_info={})
+
+    @pytest.mark.parametrize(
+        "known", ["myarray", "MyArray"], ids=["same case", "other case"]
+    )
+    def test_known_appliance_without_alerts_gives_no_warning(self, pure1_client, known):
+        """Pure1 compares the name whatever its case."""
+        pure1_client.get_alerts.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [
+            valid_response(),
+            valid_response([sdk_model("Array", name=known)]),
+        ]
+
+        module = run_main(pure1_alerts, name="myarray", severity="critical")
+
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(changed=False, alert_info={})
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(error_response(500, "boom"), id="error answer"),
+            pytest.param(PureError("no route to Pure1"), id="raised error"),
+        ],
+    )
+    def test_failed_lookup_does_not_fail_the_task(self, pure1_client, answer):
+        pure1_client.get_alerts.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [valid_response(), answer]
+
+        module = run_main(pure1_alerts, name="myarray", severity="critical")
+
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(changed=False, alert_info={})
+
+    def test_alerts_of_the_name_are_not_followed_by_a_lookup(self, pure1_client):
+        pure1_client.get_alerts.return_value = valid_response([_make_alert()])
+
+        module = run_main(pure1_alerts, name="foo", severity="critical")
+
+        # the check get_pure1 makes, and no other call
+        pure1_client.get_arrays.assert_called_once_with(limit=0)
+        module.warn.assert_not_called()
+        module.exit_json.assert_called_once_with(changed=False, alert_info={0: ROW})
+
+    @pytest.mark.parametrize(
+        "params",
+        [{}, {"name": None}, {"name": ""}],
+        ids=["not set", "null", "empty"],
+    )
+    def test_no_alerts_for_all_appliances_are_not_followed_by_a_lookup(
+        self, pure1_client, params
+    ):
+        pure1_client.get_alerts.return_value = valid_response([])
+
+        module = run_main(pure1_alerts, severity="critical", **params)
+
+        pure1_client.get_alerts.assert_called_once_with(
+            filter="severity='critical' and state='open'"
+        )
+        pure1_client.get_arrays.assert_called_once_with(limit=0)
+        module.warn.assert_not_called()
+        module.exit_json.assert_called_once_with(changed=False, alert_info={})
 
 
 class TestPure1AlertsDocumentation:

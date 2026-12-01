@@ -9,6 +9,7 @@ __metaclass__ = type
 
 import json
 import re
+from unittest.mock import call
 
 import pytest
 import yaml
@@ -495,6 +496,217 @@ class TestPure1VolumesMain:
         module.exit_json.assert_not_called()
         module.fail_json.assert_called_once_with(
             msg="Pure1 request get_volumes failed: PureError: connection lost"
+        )
+
+
+class TestArrayThatPure1DoesNotKnow:
+    """An empty listing for the array of the task asks Pure1 for that array."""
+
+    @pytest.mark.parametrize(
+        "array, name_filter, warning",
+        [
+            pytest.param(
+                "myarray",
+                "name='myarray'",
+                "Array myarray is not known to Pure1.",
+                id="plain",
+            ),
+            pytest.param(
+                "o'brien",
+                "name='o\\'brien'",
+                "Array o'brien is not known to Pure1.",
+                id="single quote",
+            ),
+            pytest.param(
+                "back\\slash",
+                "name='back\\\\slash'",
+                "Array back\\slash is not known to Pure1.",
+                id="backslash",
+            ),
+        ],
+    )
+    def test_unknown_array_gives_one_warning(
+        self, pure1_client, array, name_filter, warning
+    ):
+        module = ansible_module(array=array)
+        pure1_client.get_volumes.return_value = valid_response([])
+        pure1_client.get_arrays.return_value = valid_response([])
+
+        result = generate_volumes_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_called_once_with(filter=name_filter)
+        module.warn.assert_called_once_with(warning)
+        module.fail_json.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "known", ["myarray", "MyArray"], ids=["same case", "other case"]
+    )
+    def test_known_array_without_volumes_gives_no_warning(self, pure1_client, known):
+        """Pure1 compares the name whatever its case."""
+        module = ansible_module(array="myarray")
+        pure1_client.get_volumes.return_value = valid_response([])
+        pure1_client.get_arrays.return_value = valid_response(
+            [sdk_model("Array", name=known)]
+        )
+
+        result = generate_volumes_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_called_once_with(filter="name='myarray'")
+        module.warn.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "attribute, answer",
+        [
+            pytest.param(
+                "return_value", error_response(500, "boom"), id="error answer"
+            ),
+            pytest.param(
+                "side_effect", PureError("no route to Pure1"), id="raised error"
+            ),
+        ],
+    )
+    def test_failed_lookup_leaves_the_result_as_it_was(
+        self, pure1_client, attribute, answer
+    ):
+        module = ansible_module(array="myarray")
+        pure1_client.get_volumes.return_value = valid_response([])
+        setattr(pure1_client.get_arrays, attribute, answer)
+
+        result = generate_volumes_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_called_once_with(filter="name='myarray'")
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+
+    def test_listing_with_volumes_is_not_followed_by_a_lookup(self, pure1_client):
+        module = ansible_module(array="array1")
+        pure1_client.get_volumes.return_value = valid_response([_make_volume()])
+
+        result = generate_volumes_dict(module, pure1_client)
+
+        assert result == {"ABC123": VOL1}
+        pure1_client.get_arrays.assert_not_called()
+        module.warn.assert_not_called()
+
+    def test_volumes_that_are_all_left_out_are_no_empty_listing(self, pure1_client):
+        """The lookup goes by what Pure1 listed, not by what the result holds."""
+        module = ansible_module(array="array1")
+        pure1_client.get_volumes.return_value = valid_response(
+            [sdk_model("Volume", name="vol3")]
+        )
+
+        result = generate_volumes_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_not_called()
+        module.warn.assert_called_once_with(
+            "Volumes left out of the result: 1 without a serial number"
+        )
+
+    @pytest.mark.parametrize("array", [None, ""], ids=["not set", "empty"])
+    def test_listing_of_every_array_is_not_followed_by_a_lookup(
+        self, pure1_client, array
+    ):
+        module = ansible_module(array=array)
+        pure1_client.get_volumes.return_value = valid_response([])
+
+        result = generate_volumes_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_volumes.assert_called_once_with()
+        pure1_client.get_arrays.assert_not_called()
+        module.warn.assert_not_called()
+
+
+class TestArrayThatPure1DoesNotKnowMain:
+    """The lookup of the array in the main() flow, after the check of get_pure1."""
+
+    @pytest.mark.parametrize("check_mode", [False, True], ids=["run", "check mode"])
+    def test_unknown_array_gives_an_empty_result_and_a_warning(
+        self, pure1_client, check_mode
+    ):
+        pure1_client.get_volumes.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [valid_response(), valid_response([])]
+
+        module = run_main(pure1_volumes, check_mode=check_mode, array="myarray")
+
+        pure1_client.get_volumes.assert_called_once_with(filter="arrays.name='myarray'")
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_called_once_with("Array myarray is not known to Pure1.")
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_volumes={"serial_numbers": {}}
+        )
+
+    def test_known_array_without_volumes_gives_no_warning(self, pure1_client):
+        pure1_client.get_volumes.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [
+            valid_response(),
+            valid_response([sdk_model("Array", name="MyArray")]),
+        ]
+
+        module = run_main(pure1_volumes, array="myarray")
+
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_volumes={"serial_numbers": {}}
+        )
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(error_response(500, "boom"), id="error answer"),
+            pytest.param(PureError("no route to Pure1"), id="raised error"),
+        ],
+    )
+    def test_failed_lookup_does_not_fail_the_task(self, pure1_client, answer):
+        pure1_client.get_volumes.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [valid_response(), answer]
+
+        module = run_main(pure1_volumes, array="myarray")
+
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_volumes={"serial_numbers": {}}
+        )
+
+    def test_listing_with_volumes_is_not_followed_by_a_lookup(self, pure1_client):
+        pure1_client.get_volumes.return_value = valid_response([_make_volume()])
+
+        module = run_main(pure1_volumes, array="array1")
+
+        # the check get_pure1 makes, and no other call
+        pure1_client.get_arrays.assert_called_once_with(limit=0)
+        module.warn.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_volumes={"serial_numbers": {"ABC123": VOL1}}
+        )
+
+    def test_listing_of_every_array_is_not_followed_by_a_lookup(self, pure1_client):
+        pure1_client.get_volumes.return_value = valid_response([])
+
+        module = run_main(pure1_volumes)
+
+        pure1_client.get_arrays.assert_called_once_with(limit=0)
+        module.warn.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_volumes={"serial_numbers": {}}
         )
 
 

@@ -49,6 +49,7 @@ from plugins.module_utils.pure1 import (
     pure1_resolve_arrays,
     pure1_response,
     pure1_time,
+    pure1_warn_unknown_array,
 )
 from tests.unit.conftest import (
     CREDENTIALS,
@@ -1583,6 +1584,38 @@ class TestPure1Items:
         assert error.text.startswith("ReadTimeoutError: HTTPSConnectionPool(")
         assert str(error) == "Pure1 request get_volumes failed: " + error.text
         module.fail_json.assert_not_called()
+
+
+class TestPure1ResponseItems:
+    """pure1_response_items reads every item of an answer that is a success."""
+
+    def test_items_are_returned_as_a_list(self):
+        res = valid_response(
+            [sdk_model("Array", name="a"), sdk_model("Array", name="b")]
+        )
+
+        items = pure1_utils.pure1_response_items(res)
+
+        assert isinstance(items, list)
+        assert [item.name for item in items] == ["a", "b"]
+
+    def test_page_with_more_items_than_the_total_is_read_whole(self):
+        arrays = [sdk_model("Array", name="a{0}".format(n)) for n in range(3)]
+
+        # the SDK iterator alone stops at the total
+        assert len(list(valid_response(arrays, total_item_count=2).items)) == 2
+        items = pure1_utils.pure1_response_items(
+            valid_response(arrays, total_item_count=2)
+        )
+
+        assert [item.name for item in items] == ["a0", "a1", "a2"]
+
+    def test_answer_without_items_gives_an_empty_list(self):
+        assert pure1_utils.pure1_response_items(valid_response()) == []
+        assert (
+            pure1_utils.pure1_response_items(ValidResponse(200, None, None, None, {}))
+            == []
+        )
 
 
 class TestPure1Response:
@@ -3507,6 +3540,159 @@ class TestPure1ResolveArrays:
         module.fail_json.assert_called_once_with(
             msg="Pure1 request get_arrays failed: PureError: no route to Pure1"
         )
+
+
+class TestPure1WarnUnknownArray:
+    """pure1_warn_unknown_array warns of a name of which Pure1 knows no array."""
+
+    def test_name_pure1_does_not_know_gives_a_warning(self, pure1_client):
+        pure1_client.get_arrays.return_value = valid_response([])
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "foo") is True
+
+        module.warn.assert_called_once_with("Array foo is not known to Pure1.")
+        pure1_client.get_arrays.assert_called_once_with(filter="name='foo'")
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "names",
+        [
+            pytest.param(["array1"], id="as the task spells it"),
+            pytest.param(["Array1"], id="in another case"),
+            pytest.param(["array1", "Array1"], id="two arrays of the name"),
+        ],
+    )
+    def test_known_array_gives_no_warning(self, pure1_client, names):
+        """Pure1 compares the name whatever its case: what it answers is known."""
+        pure1_client.get_arrays.return_value = valid_response(
+            [_array(name) for name in names]
+        )
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "array1") is False
+
+        module.warn.assert_not_called()
+        pure1_client.get_arrays.assert_called_once_with(filter="name='array1'")
+        module.fail_json.assert_not_called()
+
+    def test_name_is_asked_for_and_shown_as_the_task_wrote_it(self, pure1_client):
+        pure1_client.get_arrays.return_value = valid_response([])
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "ARRAY1") is True
+
+        pure1_client.get_arrays.assert_called_once_with(filter="name='ARRAY1'")
+        module.warn.assert_called_once_with("Array ARRAY1 is not known to Pure1.")
+
+    @pytest.mark.parametrize(
+        "name, expected, warning",
+        [
+            pytest.param(
+                "o'brien",
+                "name='o\\'brien'",
+                "Array o'brien is not known to Pure1.",
+                id="single quote",
+            ),
+            pytest.param(
+                "back\\slash",
+                "name='back\\\\slash'",
+                "Array back\\slash is not known to Pure1.",
+                id="backslash",
+            ),
+            pytest.param(
+                "a') or name=('b",
+                "name='a\\') or name=(\\'b'",
+                "Array a') or name=('b is not known to Pure1.",
+                id="filter syntax",
+            ),
+        ],
+    )
+    def test_name_is_escaped_in_the_filter_alone(
+        self, pure1_client, name, expected, warning
+    ):
+        pure1_client.get_arrays.return_value = valid_response([])
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, name) is True
+
+        pure1_client.get_arrays.assert_called_once_with(filter=expected)
+        module.warn.assert_called_once_with(warning)
+
+    def test_array_with_a_quote_in_its_name_is_known(self, pure1_client):
+        pure1_client.get_arrays.return_value = valid_response([_array("o'brien")])
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "o'brien") is False
+
+        pure1_client.get_arrays.assert_called_once_with(filter="name='o\\'brien'")
+        module.warn.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "response",
+        [
+            pytest.param(error_response(500, "boom"), id="message"),
+            pytest.param(error_response(403), id="no message"),
+            pytest.param(ErrorResponse(503, [], {}), id="no error"),
+        ],
+    )
+    def test_error_answer_gives_no_warning_and_no_failure(self, pure1_client, response):
+        """The module carries on with its empty result: nothing names get_arrays."""
+        pure1_client.get_arrays.return_value = response
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "foo") is False
+
+        pure1_client.get_arrays.assert_called_once_with(filter="name='foo'")
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            pytest.param(PureError("no route to Pure1"), id="PureError"),
+            pytest.param(
+                TimeoutError("The read operation timed out"), id="transport error"
+            ),
+        ],
+    )
+    def test_raised_error_gives_no_warning_and_no_failure(self, pure1_client, error):
+        pure1_client.get_arrays.side_effect = error
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "foo") is False
+
+        pure1_client.get_arrays.assert_called_once_with(filter="name='foo'")
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_not_called()
+
+    def test_error_while_the_arrays_are_read_is_no_unknown_array(self, pure1_client):
+        """A first page without an array says nothing when the next one fails."""
+
+        def next_page(**kwargs):
+            raise _read_timeout()
+
+        pure1_client.get_arrays.return_value = _paged_response([], next_page)
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "foo") is False
+
+        module.warn.assert_not_called()
+        module.fail_json.assert_not_called()
+
+    def test_array_that_pure1_did_not_count_is_known(self, pure1_client):
+        """An array that the page carries is known, whatever Pure1 counted."""
+        pure1_client.get_arrays.return_value = valid_response(
+            [_array("foo")], total_item_count=0
+        )
+        module = ansible_module()
+
+        assert pure1_warn_unknown_array(module, pure1_client, "foo") is False
+
+        module.warn.assert_not_called()
 
 
 def _resolved(name, array_id):

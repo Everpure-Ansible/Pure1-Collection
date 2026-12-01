@@ -22,7 +22,8 @@ options:
     description:
       - Name of appliance to obtain alert details.
       - If not provided, all appliances will be used
-      - The name is not looked up. A name that Pure1 does not know matches no alert.
+      - A name that Pure1 does not know matches no alert, and the module then
+        gives a warning. The warning was added in version 1.6.0.
     type: str
   severity:
     description: Severity of alerts to select
@@ -165,6 +166,7 @@ from ansible_collections.everpure.pure1.plugins.module_utils.pure1 import (
     get_pure1,
     pure1_argument_spec,
     pure1_items,
+    pure1_warn_unknown_array,
 )
 import time
 
@@ -205,6 +207,9 @@ def main():
     alerts = pure1_items(
         module, "get_alerts", lambda: pure_1.get_alerts(filter=alert_filter)
     )
+    if module.params["name"] and not alerts:
+        # No alert for the name: an appliance without one, or no appliance
+        pure1_warn_unknown_array(module, pure_1, module.params["name"])
 
     for alert in range(0, len(alerts)):
         alert_info[index] = {
