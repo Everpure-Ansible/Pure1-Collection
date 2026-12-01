@@ -22,8 +22,8 @@ description:
   - Use I(list_available) to discover which metric names are valid for volumes
     in your environment before requesting them with I(metrics).
   - With the default I(resolution) of one day and I(window) of 86400 seconds,
-    Pure1 returns one data point for each metric, stamped at the start of the
-    window.
+    Pure1 returns at most one data point for each metric, stamped at the
+    start of the window, and it can return none.
   - A metric with no data point in the window is absent from the C(metrics)
     dictionary of the volume.
   - When neither I(array) nor I(volumes) is set, a volume that is removed
@@ -33,6 +33,7 @@ options:
     description:
       - Filter to provide only volumes for a specifically named array.
       - Can be combined with I(volumes) to select named volumes on that array.
+      - A name that Pure1 does not know fails the task.
     type: str
   volumes:
     description:
@@ -71,9 +72,9 @@ options:
       - How far back, in seconds, to request metric data.
       - The most recent data point in the window is returned for each metric.
       - Pure1 publishes data points with a delay that can exceed an hour, so
-        a short window can return no data point. The metric is then absent
-        from the result, and a warning is given when no volume has a data
-        point.
+        a window can hold no data point for a metric, the default one as
+        well as a shorter one. The metric is then absent from the result,
+        and a warning is given when no volume has a data point.
     type: int
     default: 86400
   list_available:
@@ -200,9 +201,12 @@ pure1_volume_metrics:
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.everpure.pure1.plugins.module_utils.pure1 import (
-    filter_string,
+    Pure1RequestError,
+    filter_in,
     get_pure1,
     pure1_argument_spec,
+    pure1_items,
+    pure1_resolve_arrays,
 )
 import time
 
@@ -210,41 +214,10 @@ import time
 MAX_TIME_SERIES = 32
 
 
-def api_error(response):
-    errors = []
-    for error in getattr(response, "errors", None) or []:
-        parts = [getattr(error, "message", None), getattr(error, "context", None)]
-        errors.append(": ".join(str(part) for part in parts if part))
-    return "; ".join(errors) or "HTTP status %s" % getattr(
-        response, "status_code", None
-    )
-
-
-def call_api(module, action, request):
-    # Returns (200, items) or (status, error text). An SDK error response has
-    # no items attribute, so the status is checked before items is read.
-    # request makes the client call, so each call stays written out in full.
-    try:
-        response = request()
-        status = getattr(response, "status_code", None)
-        if status == 200:
-            return status, list(response.items)
-        return status, api_error(response)
-    except Exception as err:
-        module.fail_json(msg="Failed to %s: %s" % (action, str(err)))
-
-
-def get_items(module, action, request):
-    status, result = call_api(module, action, request)
-    if status != 200:
-        module.fail_json(msg="Failed to %s: %s" % (action, result))
-    return result
-
-
 def list_volume_metrics(module, pure_1):
-    metrics = get_items(
+    metrics = pure1_items(
         module,
-        "list volume metrics",
+        "get_metrics",
         lambda: pure_1.get_metrics(resource_types=["volumes"]),
     )
     available = []
@@ -287,20 +260,22 @@ def validate_metrics(module, pure_1):
         )
 
 
-def resolve_volumes(module, pure_1):
+def resolve_volumes(module, pure_1, arrays):
+    # arrays is the array of the task as pure1_resolve_arrays() returns it,
+    # or None when the task names no array.
     kwargs = {}
     if module.params["volumes"] is not None and not module.params["volumes"]:
         module.fail_json(msg="volumes must name at least one volume")
-    if module.params["array"]:
-        kwargs["filter"] = "arrays.name=" + filter_string(module.params["array"])
+    if arrays:
+        kwargs["filter"] = filter_in("arrays.name", [array["name"] for array in arrays])
     if module.params["volumes"]:
         kwargs["names"] = module.params["volumes"]
 
     def list_volumes():
         return pure_1.get_volumes(**kwargs)
 
-    volumes = get_items(module, "list volumes", list_volumes)
-    if module.params["array"] and module.params["volumes"]:
+    volumes = pure1_items(module, "get_volumes", list_volumes)
+    if arrays and module.params["volumes"]:
         # Pure1 fails an unknown name, but only leaves out a named volume
         # that exists on another array. It matches names in any case.
         found = [str(getattr(volume, "name", None)).lower() for volume in volumes]
@@ -319,22 +294,25 @@ def get_history(module, pure_1, volume_ids, start_time, end_time, skip_missing):
     # Returns (series, ids of missing volumes). Pure1 answers 404 for the whole
     # call when one volume is unknown. With skip_missing the batch is retried
     # one volume at a time and a volume named in its 404 is reported as
-    # missing. Any other error fails the task with the API message.
-    status, result = call_api(
-        module,
-        "collect volume metrics",
-        lambda: pure_1.get_metrics_history(
-            aggregation=module.params["aggregation"],
-            resolution=module.params["resolution"],
-            start_time=start_time,
-            end_time=end_time,
-            names=module.params["metrics"],
-            resource_ids=volume_ids,
-        ),
-    )
-    if status == 200:
-        return result, []
-    if status == 404 and skip_missing:
+    # missing. Any other error fails the task with the message of the request.
+    try:
+        series = pure1_items(
+            module,
+            "get_metrics_history",
+            lambda: pure_1.get_metrics_history(
+                aggregation=module.params["aggregation"],
+                resolution=module.params["resolution"],
+                start_time=start_time,
+                end_time=end_time,
+                names=module.params["metrics"],
+                resource_ids=volume_ids,
+            ),
+            fail=False,
+        )
+        return series, []
+    except Pure1RequestError as error:
+        failure = error
+    if failure.status_code == 404 and skip_missing:
         if len(volume_ids) > 1:
             series = []
             missing = []
@@ -345,15 +323,19 @@ def get_history(module, pure_1, volume_ids, start_time, end_time, skip_missing):
                 series.extend(found)
                 missing.extend(gone)
             return series, missing
-        if volume_ids[0] in result:
+        if volume_ids[0] in failure.text:
             return [], volume_ids
-    module.fail_json(msg="Failed to collect volume metrics: %s" % result)
+    module.fail_json(msg=str(failure))
 
 
 def generate_metrics_dict(module, pure_1):
     metrics = module.params["metrics"]
+    # A name Pure1 does not know fails the task before anything else is asked
+    arrays = None
+    if module.params["array"]:
+        arrays = pure1_resolve_arrays(module, pure_1, [module.params["array"]])
     validate_metrics(module, pure_1)
-    volumes = resolve_volumes(module, pure_1)
+    volumes = resolve_volumes(module, pure_1, arrays)
 
     # Seed the result with every in-scope volume so the report is complete even
     # when a volume has no data points for the requested window.

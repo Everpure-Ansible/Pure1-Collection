@@ -22,6 +22,7 @@ options:
         Cloud Block Store array.
       - Pure1 reports no drives for a FlashBlade, and none for a name it does
         not know. The result is then empty and the module gives a warning.
+        From version 1.6.0 the warning tells which of the two it is.
     type: str
 author:
   - Everpure Ansible Team (@sdodsley) <pure-ansible-team@everpuredata.com>
@@ -96,6 +97,7 @@ from ansible_collections.everpure.pure1.plugins.module_utils.pure1 import (
     get_pure1,
     pure1_argument_spec,
     pure1_items,
+    pure1_warn_unknown_array,
 )
 
 
@@ -106,7 +108,9 @@ def generate_drives_dict(module, pure_1):
         drives = pure1_items(
             module, "get_drives", lambda: pure_1.get_drives(filter=array_filter)
         )
-        if not drives:
+        if not drives and not pure1_warn_unknown_array(
+            module, pure_1, module.params["array"]
+        ):
             module.warn(
                 "No drives information available for array {0}".format(
                     module.params["array"]

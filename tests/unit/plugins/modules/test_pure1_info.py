@@ -1463,6 +1463,7 @@ class TestGenerateInvoicesDict:
             ship_date=JAN_2021_MS,
             status="paid",
             amount=2000,
+            currency="USD",
             payment_terms="NET30",
             sales_representative="Jane Rep",
             partner_purchase_order="PO-1",
@@ -1485,6 +1486,7 @@ class TestGenerateInvoicesDict:
             "lines": result["INV-001"]["lines"],
             "status": "paid",
             "amount": 2000,
+            "currency": "USD",
             "date": "2021-01-01",
             "due_date": "2021-01-01",
             "ship_date": "2021-01-01",
@@ -1571,6 +1573,7 @@ class TestGenerateInvoicesDict:
             "lines": [],
             "status": None,
             "amount": 0,
+            "currency": None,
             "date": None,
             "due_date": None,
             "ship_date": None,
@@ -3162,6 +3165,7 @@ class TestObjectWithoutAnyField:
                 ],
                 "status": None,
                 "amount": 0,
+                "currency": None,
                 "date": None,
                 "due_date": None,
                 "ship_date": None,
@@ -3210,7 +3214,8 @@ class TestObjectWithoutAnyField:
         read = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
 
         assert {"name", "id", "key", "value", "fqdn", "lines"} <= fields
-        assert {"items", "status_code", "get_arrays", "warn"} <= read
+        # the items of an answer are read by the shared reader of module_utils
+        assert {"status_code", "get_arrays", "warn"} <= read
         assert sorted(read & fields) == []
 
 
@@ -3558,3 +3563,54 @@ class TestDocumentation:
 
     def test_module_has_no_metadata_block(self):
         assert not hasattr(pure1_info, "ANSIBLE_METADATA")
+
+
+class TestPageWithMoreItemsThanTheTotal:
+    """Pure1 can report a total below the items a page carries.
+
+    The SDK iterator stops at the total; the sections hold every item.
+    """
+
+    def test_every_invoice_of_the_page_is_returned(self, pure1_client):
+        pure1_client.get_invoices.return_value = valid_response(
+            [sdk_model("Invoice", id="INV-{0}".format(n)) for n in range(3)],
+            total_item_count=2,
+        )
+
+        result = generate_invoices_dict(ansible_module(), pure1_client)
+
+        assert sorted(result) == ["INV-0", "INV-1", "INV-2"]
+
+    def test_every_subscription_of_the_page_is_returned(self, pure1_client):
+        pure1_client.get_subscriptions.return_value = valid_response(
+            [sdk_model("Subscription", name="sub{0}".format(n)) for n in range(3)],
+            total_item_count=1,
+        )
+
+        result = generate_subscriptions_dict(pure1_client, ansible_module())
+
+        assert sorted(result) == ["sub0", "sub1", "sub2"]
+
+    def test_every_array_of_the_page_is_counted(self, pure1_client):
+        pure1_client.get_arrays.return_value = valid_response(
+            [
+                sdk_model("Array", name="array{0}".format(n), os="Purity//FA")
+                for n in range(3)
+            ],
+            total_item_count=2,
+        )
+        for method in (
+            "get_volumes",
+            "get_volume_snapshots",
+            "get_file_systems",
+            "get_file_system_snapshots",
+            "get_buckets",
+            "get_directories",
+            "get_pods",
+            "get_object_store_accounts",
+        ):
+            getattr(pure1_client, method).return_value = valid_response(
+                total_item_count=0
+            )
+
+        assert generate_default_dict(pure1_client)["FlashArrays"] == 3

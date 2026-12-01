@@ -7,6 +7,8 @@ from __future__ import absolute_import, division, print_function
 
 __metaclass__ = type
 
+from unittest.mock import call
+
 import pytest
 from pypureclient import ErrorResponse, PureError
 
@@ -110,6 +112,10 @@ class TestGenerateDrivesDict:
     def test_array_name_is_escaped_in_the_filter(self, pure1_client, array, expected):
         module = ansible_module(array=array)
         pure1_client.get_drives.return_value = valid_response([])
+        # an array Pure1 knows: one it does not know gives another warning
+        pure1_client.get_arrays.return_value = valid_response(
+            [sdk_model("Array", name=array)]
+        )
 
         result = generate_drives_dict(module, pure1_client)
 
@@ -124,6 +130,10 @@ class TestGenerateDrivesDict:
         """The warning stays; main() exits with what is returned here."""
         module = ansible_module(array="myarray")
         pure1_client.get_drives.return_value = valid_response([])
+        # an array Pure1 knows: one it does not know gives another warning
+        pure1_client.get_arrays.return_value = valid_response(
+            [sdk_model("Array", name="myarray")]
+        )
 
         result = generate_drives_dict(module, pure1_client)
 
@@ -312,6 +322,11 @@ class TestPure1DrivesMain:
 
     def test_named_array_without_drives_gives_an_empty_result(self, pure1_client):
         pure1_client.get_drives.return_value = valid_response([])
+        # the check of get_pure1, then the array, which Pure1 knows
+        pure1_client.get_arrays.side_effect = [
+            valid_response(),
+            valid_response([sdk_model("Array", name="myarray")]),
+        ]
 
         module = run_main(pure1_drives, array="myarray")
 
@@ -394,3 +409,222 @@ class TestPure1DrivesMain:
         module.fail_json.assert_called_once_with(msg=expected)
         module.exit_json.assert_not_called()
         module.warn.assert_not_called()
+
+
+class TestArrayThatPure1DoesNotKnow:
+    """An empty listing for the array of the task asks Pure1 for that array."""
+
+    @pytest.mark.parametrize(
+        "array, name_filter, warning",
+        [
+            pytest.param(
+                "myarray",
+                "name='myarray'",
+                "Array myarray is not known to Pure1.",
+                id="plain",
+            ),
+            pytest.param(
+                "o'brien",
+                "name='o\\'brien'",
+                "Array o'brien is not known to Pure1.",
+                id="single quote",
+            ),
+            pytest.param(
+                "back\\slash",
+                "name='back\\\\slash'",
+                "Array back\\slash is not known to Pure1.",
+                id="backslash",
+            ),
+        ],
+    )
+    def test_unknown_array_gives_that_warning_alone(
+        self, pure1_client, array, name_filter, warning
+    ):
+        """Not the warning of an array without drives as well."""
+        module = ansible_module(array=array)
+        pure1_client.get_drives.return_value = valid_response([])
+        pure1_client.get_arrays.return_value = valid_response([])
+
+        result = generate_drives_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_called_once_with(filter=name_filter)
+        module.warn.assert_called_once_with(warning)
+        module.fail_json.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "known", ["myarray", "MyArray"], ids=["same case", "other case"]
+    )
+    def test_known_array_without_drives_keeps_its_warning(self, pure1_client, known):
+        """Pure1 compares the name whatever its case: a FlashBlade has no drives."""
+        module = ansible_module(array="myarray")
+        pure1_client.get_drives.return_value = valid_response([])
+        pure1_client.get_arrays.return_value = valid_response(
+            [sdk_model("Array", name=known)]
+        )
+
+        result = generate_drives_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_called_once_with(filter="name='myarray'")
+        module.warn.assert_called_once_with(
+            "No drives information available for array myarray"
+        )
+
+    @pytest.mark.parametrize(
+        "attribute, answer",
+        [
+            pytest.param(
+                "return_value", error_response(500, "boom"), id="error answer"
+            ),
+            pytest.param(
+                "side_effect", PureError("no route to Pure1"), id="raised error"
+            ),
+        ],
+    )
+    def test_failed_lookup_keeps_the_warning_of_an_array_without_drives(
+        self, pure1_client, attribute, answer
+    ):
+        module = ansible_module(array="myarray")
+        pure1_client.get_drives.return_value = valid_response([])
+        setattr(pure1_client.get_arrays, attribute, answer)
+
+        result = generate_drives_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_called_once_with(filter="name='myarray'")
+        module.warn.assert_called_once_with(
+            "No drives information available for array myarray"
+        )
+        module.fail_json.assert_not_called()
+
+    def test_listing_with_drives_is_not_followed_by_a_lookup(self, pure1_client):
+        module = ansible_module(array="array1")
+        pure1_client.get_drives.return_value = valid_response([_make_drive()])
+
+        result = generate_drives_dict(module, pure1_client)
+
+        assert result == {"array1": [DRIVE0]}
+        pure1_client.get_arrays.assert_not_called()
+        module.warn.assert_not_called()
+
+    def test_drives_that_are_all_left_out_are_no_empty_listing(self, pure1_client):
+        """The lookup goes by what Pure1 listed, not by what the result holds."""
+        module = ansible_module(array="array1")
+        pure1_client.get_drives.return_value = valid_response([_drive_without_name()])
+
+        result = generate_drives_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_arrays.assert_not_called()
+        module.warn.assert_called_once_with(
+            "Drives that Pure1 returned without a name or without an array "
+            "are left out of the result: 1"
+        )
+
+    @pytest.mark.parametrize("array", [None, ""], ids=["not set", "empty"])
+    def test_listing_of_every_array_is_not_followed_by_a_lookup(
+        self, pure1_client, array
+    ):
+        module = ansible_module(array=array)
+        pure1_client.get_drives.return_value = valid_response([])
+
+        result = generate_drives_dict(module, pure1_client)
+
+        assert result == {}
+        pure1_client.get_drives.assert_called_once_with()
+        pure1_client.get_arrays.assert_not_called()
+        module.warn.assert_not_called()
+
+
+class TestArrayThatPure1DoesNotKnowMain:
+    """The lookup of the array in the main() flow, after the check of get_pure1."""
+
+    @pytest.mark.parametrize("check_mode", [False, True], ids=["run", "check mode"])
+    def test_unknown_array_gives_an_empty_result_and_one_warning(
+        self, pure1_client, check_mode
+    ):
+        pure1_client.get_drives.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [valid_response(), valid_response([])]
+
+        module = run_main(pure1_drives, check_mode=check_mode, array="myarray")
+
+        pure1_client.get_drives.assert_called_once_with(filter="arrays.name='myarray'")
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_called_once_with("Array myarray is not known to Pure1.")
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_drives={"drives": {}}
+        )
+
+    def test_known_array_without_drives_keeps_its_warning(self, pure1_client):
+        pure1_client.get_drives.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [
+            valid_response(),
+            valid_response([sdk_model("Array", name="MyArray")]),
+        ]
+
+        module = run_main(pure1_drives, array="myarray")
+
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_called_once_with(
+            "No drives information available for array myarray"
+        )
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_drives={"drives": {}}
+        )
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            pytest.param(error_response(500, "boom"), id="error answer"),
+            pytest.param(PureError("no route to Pure1"), id="raised error"),
+        ],
+    )
+    def test_failed_lookup_does_not_fail_the_task(self, pure1_client, answer):
+        pure1_client.get_drives.return_value = valid_response([])
+        pure1_client.get_arrays.side_effect = [valid_response(), answer]
+
+        module = run_main(pure1_drives, array="myarray")
+
+        assert pure1_client.get_arrays.call_args_list == [
+            call(limit=0),
+            call(filter="name='myarray'"),
+        ]
+        module.warn.assert_called_once_with(
+            "No drives information available for array myarray"
+        )
+        module.fail_json.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_drives={"drives": {}}
+        )
+
+    def test_listing_with_drives_is_not_followed_by_a_lookup(self, pure1_client):
+        pure1_client.get_drives.return_value = valid_response([_make_drive()])
+
+        module = run_main(pure1_drives, array="array1")
+
+        # the check get_pure1 makes, and no other call
+        pure1_client.get_arrays.assert_called_once_with(limit=0)
+        module.warn.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_drives={"drives": {"array1": [DRIVE0]}}
+        )
+
+    def test_listing_of_every_array_is_not_followed_by_a_lookup(self, pure1_client):
+        pure1_client.get_drives.return_value = valid_response([])
+
+        module = run_main(pure1_drives)
+
+        pure1_client.get_arrays.assert_called_once_with(limit=0)
+        module.warn.assert_not_called()
+        module.exit_json.assert_called_once_with(
+            changed=False, pure1_drives={"drives": {}}
+        )

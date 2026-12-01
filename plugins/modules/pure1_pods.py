@@ -21,6 +21,8 @@ options:
     description:
       - Filter to provide only pods for a specifically named array
       - A stretched pod of that array is listed under that array only
+      - The result is empty for a name that Pure1 does not know, and the module
+        then gives a warning. Added in version 1.6.0.
     type: str
 author:
   - Everpure Ansible Team (@sdodsley) <pure-ansible-team@everpuredata.com>
@@ -116,6 +118,7 @@ from ansible_collections.everpure.pure1.plugins.module_utils.pure1 import (
     get_pure1,
     pure1_argument_spec,
     pure1_items,
+    pure1_warn_unknown_array,
 )
 
 
@@ -126,6 +129,8 @@ def generate_pods_dict(module, pure_1):
         pods = pure1_items(
             module, "get_pods", lambda: pure_1.get_pods(filter=array_filter)
         )
+        if not pods:
+            pure1_warn_unknown_array(module, pure_1, module.params["array"])
     else:
 
         def all_pods():

@@ -702,6 +702,10 @@ pure1_info:
         amount:
           description: Total amount of the invoice, 0 when Pure1 gives none.
           type: float
+        currency:
+          description: Currency of the amounts of the invoice, for example C(USD).
+          type: str
+          version_added: '1.6.0'
         date:
           description: Date of issue in UTC, as C(YYYY-MM-DD).
           type: str
@@ -787,6 +791,7 @@ pure1_info:
         "1234567":
           status: paid
           amount: 2200.0
+          currency: USD
           date: "2021-01-01"
           due_date: "2021-01-31"
           ship_date: "2021-01-02"
@@ -821,6 +826,7 @@ from ansible_collections.everpure.pure1.plugins.module_utils.pure1 import (
     get_pure1,
     pure1_argument_spec,
     pure1_error_text,
+    pure1_response_items,
 )
 import time
 
@@ -906,7 +912,7 @@ def warn_left_out(module, what, subset, count):
 def generate_default_dict(pure_1):
     default_info = {}
     fb_count = fa_count = os_count = 0
-    appliances = list(checked(pure_1.get_arrays()).items)
+    appliances = pure1_response_items(checked(pure_1.get_arrays()))
     for appliance in range(0, len(appliances)):
         array_os = getattr(appliances[appliance], "os", None)
         if array_os in ["Purity//FA", "Purity"]:
@@ -942,7 +948,7 @@ def generate_subscription_licenses_dict(pure_1, module=None):
     """
     licenses_info = {}
     unnamed = unnamed_resources = 0
-    licenses = list(checked(pure_1.get_subscription_licenses()).items)
+    licenses = pure1_response_items(checked(pure_1.get_subscription_licenses()))
     if licenses:
         for license in range(0, len(licenses)):
             name = getattr(licenses[license], "name", None)
@@ -1022,7 +1028,7 @@ def generate_subscriptions_dict(pure_1, module=None):
     """
     subscriptions_info = {}
     unnamed = 0
-    subscriptions = list(checked(pure_1.get_subscriptions()).items)
+    subscriptions = pure1_response_items(checked(pure_1.get_subscriptions()))
     if subscriptions:
         for subscription in range(0, len(subscriptions)):
             name = getattr(subscriptions[subscription], "name", None)
@@ -1058,7 +1064,9 @@ def generate_esg_dict(module, pure_1):
     esg_info = {}
     current_date = int(time.time() * 1000)
     unnamed_arrays = 0
-    appliances = list(checked(pure_1.get_assessment_sustainability_arrays()).items)
+    appliances = pure1_response_items(
+        checked(pure_1.get_assessment_sustainability_arrays())
+    )
     for appliance in range(0, len(appliances)):
         name = getattr(appliances[appliance], "name", None)
         if name is None:
@@ -1125,8 +1133,8 @@ def generate_esg_dict(module, pure_1):
                     "%Y-%m-%d %H:%M:%S UTC",
                     time.gmtime(esg_info[name]["assessment"]["end"] / 1000),
                 )
-    insights = list(
-        checked(pure_1.get_assessment_sustainability_insights_arrays()).items
+    insights = pure1_response_items(
+        checked(pure_1.get_assessment_sustainability_insights_arrays())
     )
     unnamed = 0
     for insight in range(0, len(insights)):
@@ -1171,7 +1179,7 @@ def generate_contract_dict(pure_1, module=None):
     grace_period = 2592000000  # 30 days in ms
     current_date = int(time.time() * 1000)
     unnamed = 0
-    appliances = list(checked(pure_1.get_arrays()).items)
+    appliances = pure1_response_items(checked(pure_1.get_arrays()))
     for appliance in range(0, len(appliances)):
         contract_state = "Expired"
         name = getattr(appliances[appliance], "name", None)
@@ -1180,12 +1188,12 @@ def generate_contract_dict(pure_1, module=None):
             unnamed += 1
             continue
         contract_info[name] = {}
-        contract_data = list(
+        contract_data = pure1_response_items(
             checked(
                 pure_1.get_arrays_support_contracts(
                     filter="resource.name=" + filter_string(name)
                 )
-            ).items
+            )
         )
         if contract_data:
             contract_start_epoch = getattr(contract_data[0], "start_date", None)
@@ -1210,7 +1218,7 @@ def generate_invoices_dict(module, pure_1):
     res = pure_1.get_invoices()
     if res.status_code == 200:
         unnamed = 0
-        invoices = list(res.items)
+        invoices = pure1_response_items(res)
         for invoice in range(0, len(invoices)):
             name = getattr(invoices[invoice], "id", None)
             if name is None:
@@ -1222,6 +1230,7 @@ def generate_invoices_dict(module, pure_1):
                 "lines": [],
                 "status": getattr(invoices[invoice], "status", None),
                 "amount": getattr(invoices[invoice], "amount", 0),
+                "currency": getattr(invoices[invoice], "currency", None),
                 # py-pure-client names the date of the invoice var_date
                 "date": format_utc_date(getattr(invoices[invoice], "var_date", None)),
                 "due_date": format_utc_date(
@@ -1305,7 +1314,7 @@ def get_latest_metric(module, pure_1, name, metric):
             )
         )
         return None
-    series = list(res.items)
+    series = pure1_response_items(res)
     data = getattr(series[0], "data", None) if series else None
     if not data:
         return None
@@ -1326,7 +1335,7 @@ def get_tags(module, pure_1, name):
         return [], 0
     tags = []
     unkeyed = 0
-    for tag in list(res.items):
+    for tag in pure1_response_items(res):
         key = getattr(tag, "key", None)
         if key is None:
             unkeyed += 1
@@ -1345,7 +1354,7 @@ def get_tags(module, pure_1, name):
 def generate_appliances_dict(module, pure_1):
     names_info = {"FlashArray": {}, "FlashBlade": {}, "ObjectEngine": {}}
     unnamed = unkeyed_tags = 0
-    appliances = list(checked(pure_1.get_arrays()).items)
+    appliances = pure1_response_items(checked(pure_1.get_arrays()))
     for appliance in range(0, len(appliances)):
         name = getattr(appliances[appliance], "name", None)
         if name is None:

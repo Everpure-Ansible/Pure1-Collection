@@ -106,18 +106,6 @@ NAMESAKE = (
     "Audit records of an array that carries the name of another array are "
     "not counted in by_array: {0}."
 )
-EXCLUDE_QUOTE = (
-    "Pure1 cannot leave a user whose name holds a single quote out of the "
-    "audit records: exclude_users must not hold such a name."
-)
-SEVERAL_QUOTE = (
-    "Pure1 cannot filter audit records on several values when one of them "
-    "holds a single quote: give subcommand one such value alone, which works."
-)
-SEARCH_QUOTE = (
-    "Pure1 cannot search audit records for a text that holds a single quote: "
-    "{0} must not hold one."
-)
 TOO_LONG = (
     "Pure1 request get_audits failed (HTTP 400): Invalid value: The selected "
     "time range is longer than maximum 30 days."
@@ -952,7 +940,7 @@ class TestPeriod:
 
 
 class TestFilters:
-    """The filter each option adds, and the values Pure1 cannot take."""
+    """The filter each option adds, and the values the module refuses."""
 
     @pytest.mark.parametrize(
         "params, term",
@@ -1107,41 +1095,153 @@ class TestFilters:
         assert message == "{0} must not hold an empty value.".format(option)
 
     @pytest.mark.parametrize(
-        "users",
+        "users, term",
         [
-            pytest.param(["o'brien"], id="alone"),
-            pytest.param(["root", "o'brien"], id="beside another"),
+            pytest.param(["o'brien"], "not(user='o\\'brien')", id="alone"),
+            pytest.param(
+                ["root", "o'brien"],
+                "not(user=('root','o\\'brien'))",
+                id="beside another",
+            ),
         ],
     )
-    def test_user_with_a_quote_cannot_be_left_out(
-        self, pure1_client, client_factory, users
-    ):
-        message = _refused(pure1_client, client_factory, exclude_users=users)
-
-        assert message == EXCLUDE_QUOTE
+    def test_user_with_a_quote_is_left_out(self, pure1_client, users, term):
+        assert _filter(pure1_client, exclude_users=users) == term + " and " + PERIOD
 
     @pytest.mark.parametrize(
-        "subcommands",
+        "subcommands, term",
         [
-            pytest.param(["destroy", "o'x"], id="last"),
-            pytest.param(["o'x", "destroy"], id="first"),
-            pytest.param(["o'x", "a'b"], id="both"),
+            pytest.param(
+                ["destroy", "o'x"], "subcommand=('destroy','o\\'x')", id="last"
+            ),
+            pytest.param(
+                ["o'x", "destroy"], "subcommand=('o\\'x','destroy')", id="first"
+            ),
+            pytest.param(["o'x", "a'b"], "subcommand=('o\\'x','a\\'b')", id="both"),
         ],
     )
-    def test_several_subcommands_of_which_one_has_a_quote_fail(
-        self, pure1_client, client_factory, subcommands
+    def test_several_subcommands_of_which_one_has_a_quote_are_selected(
+        self, pure1_client, subcommands, term
     ):
-        message = _refused(pure1_client, client_factory, subcommand=subcommands)
+        assert _filter(pure1_client, subcommand=subcommands) == term + " and " + PERIOD
 
-        assert message == SEVERAL_QUOTE
+    @pytest.mark.parametrize(
+        "option, term",
+        [
+            pytest.param(
+                "subcommand_contains",
+                "contains(subcommand,'it\\'s')",
+                id="subcommand_contains",
+            ),
+            pytest.param("arguments", "contains(arguments,'it\\'s')", id="arguments"),
+        ],
+    )
+    def test_text_with_a_quote_is_searched_for(self, pure1_client, option, term):
+        assert _filter(pure1_client, **{option: "it's"}) == term + " and " + PERIOD
 
-    @pytest.mark.parametrize("option", ["subcommand_contains", "arguments"])
-    def test_text_with_a_quote_cannot_be_searched_for(
-        self, pure1_client, client_factory, option
+    @pytest.mark.parametrize(
+        "params, term",
+        [
+            pytest.param(
+                {"subcommand": ["a'b", "list"]},
+                "subcommand=('a\\'b','list')",
+                id="subcommands, a quote in the first",
+            ),
+            pytest.param(
+                {"subcommand_contains": "o'x"},
+                "contains(subcommand,'o\\'x')",
+                id="subcommand_contains a quote",
+            ),
+            pytest.param(
+                {"user": "corp\\o'brien"},
+                "user='corp\\\\o\\'brien'",
+                id="user with a backslash and a quote",
+            ),
+            pytest.param(
+                {"user": "corp\\"},
+                "user='corp\\\\'",
+                id="user that ends in a backslash",
+            ),
+            pytest.param(
+                {"exclude_users": ["corp\\svc"]},
+                "not(user='corp\\\\svc')",
+                id="one user with a backslash left out",
+            ),
+            pytest.param(
+                {"exclude_users": ["corp\\", "o'brien"]},
+                "not(user=('corp\\\\','o\\'brien'))",
+                id="users left out, a backslash at the end and a quote",
+            ),
+            pytest.param(
+                {"exclude_users": ["o'brien\\"]},
+                "not(user='o\\'brien\\\\')",
+                id="one user with a quote and a backslash at the end left out",
+            ),
+            pytest.param(
+                {"command": "pure\\"},
+                "command='pure\\\\'",
+                id="command that ends in a backslash",
+            ),
+            pytest.param(
+                {"subcommand": ["a\\", "o'x"]},
+                "subcommand=('a\\\\','o\\'x')",
+                id="subcommands, a backslash at the end and a quote",
+            ),
+            pytest.param(
+                {"subcommand_contains": "a\\'b"},
+                "contains(subcommand,'a\\\\\\'b')",
+                id="subcommand_contains a backslash before a quote",
+            ),
+            pytest.param(
+                {"subcommand_contains": "snap\\"},
+                "contains(subcommand,'snap\\\\')",
+                id="subcommand_contains a backslash at the end",
+            ),
+            pytest.param(
+                {"arguments": "it's a\\b"},
+                "contains(arguments,'it\\'s a\\\\b')",
+                id="arguments with a quote and a backslash",
+            ),
+            pytest.param(
+                {"arguments": "C:\\"},
+                "contains(arguments,'C:\\\\')",
+                id="arguments that end in a backslash",
+            ),
+            pytest.param(
+                {"arguments": "'"},
+                "contains(arguments,'\\'')",
+                id="arguments of a quote alone",
+            ),
+        ],
+    )
+    def test_quote_and_backslash_are_escaped_in_the_filter(
+        self, pure1_client, params, term
     ):
-        message = _refused(pure1_client, client_factory, **{option: "it's"})
+        assert _filter(pure1_client, **params) == term + " and " + PERIOD
 
-        assert message == SEARCH_QUOTE.format(option)
+    def test_quotes_in_every_option_at_once(self, pure1_client):
+        module, answers = _run(
+            pure1_client,
+            [_audit(user="o'brien", arguments="it's")],
+            exclude_users=["root", "o'brien\\"],
+            command="o'x",
+            subcommand=["a'b", "list"],
+            arguments="it's",
+        )
+
+        assert answers.requests == [
+            {
+                "filter": "not(user=('root','o\\'brien\\\\')) and command='o\\'x' "
+                "and subcommand=('a\\'b','list') and contains(arguments,'it\\'s') "
+                "and " + PERIOD,
+                "sort": SORT,
+                "limit": 1000,
+            }
+        ]
+        result = _result(module)
+        assert result["records"] == [_row(user="o'brien", arguments="it's")]
+        assert result["by_user"] == {"o'brien": 1}
+        module.warn.assert_not_called()
 
     @pytest.mark.parametrize("option", ["filter", "sort", "name"])
     def test_option_the_module_does_not_have_is_refused(self, pure1_client, option):

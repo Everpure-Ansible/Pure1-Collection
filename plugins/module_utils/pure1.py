@@ -290,6 +290,18 @@ def pure1_items(module, action, request, fail=True):
     return _request(module, action, request, fail, functools.partial(_items, None))
 
 
+def pure1_response_items(res):
+    """Return every item of an answer that is a success, as a list
+
+    For a module that makes its calls and checks their status itself. The
+    items are read as pure1_items() reads them: the SDK fetches the pages
+    after the first while they are read, and a page that carries more items
+    than the total Pure1 reported is read whole. An answer without items
+    gives an empty list.
+    """
+    return _items(None, res)
+
+
 def pure1_response(module, action, request, fail=True):
     """Run a call of the Pure1 client and return its answer when it is a success
 
@@ -642,6 +654,32 @@ def pure1_resolve_arrays(module, pure_1, names):
         )
         for array in found
     ]
+
+
+def pure1_warn_unknown_array(module, pure_1, name):
+    """Warn when Pure1 knows no array of a name, and tell whether it warned
+
+    For a module that returns an empty result for the array a task names. It
+    calls this when the listing for that array came back empty, so that a
+    name Pure1 does not know is told from an array with nothing to list. The
+    warning is "Array foo is not known to Pure1.". Pure1 compares the name
+    whatever its case. When the question itself fails nothing is warned: the
+    result of the module stays what it was.
+    """
+    name_filter = filter_in("name", [name])
+    try:
+        arrays = pure1_items(
+            module,
+            "get_arrays",
+            lambda: pure_1.get_arrays(filter=name_filter),
+            fail=False,
+        )
+    except Pure1RequestError:
+        return False
+    if arrays:
+        return False
+    module.warn("Array {0} is not known to Pure1.".format(name))
+    return True
 
 
 def pure1_is_one_of(arrays, reference):
