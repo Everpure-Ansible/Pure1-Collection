@@ -1,5 +1,0 @@
-minor_changes:
-  - "pure1_alerts, pure1_drives, pure1_nics, pure1_pods, pure1_ports, pure1_volumes - a warning now tells when the result is empty because Pure1 does not know the array that the task names."
-  - "pure1_info - each invoice of the ``invoices`` subset has the new key ``currency``."
-bugfixes:
-  - "pure1_info - an answer whose page carries more items than the total Pure1 reports is read whole instead of being cut at that total."
