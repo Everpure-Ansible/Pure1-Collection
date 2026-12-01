@@ -21,18 +21,63 @@ plugins:
       name: pure1_array_tags
       namespace: ''
       version_added: 1.0.0
+    pure1_arrays:
+      description: Collect the arrays of the organization from Pure1
+      name: pure1_arrays
+      namespace: ''
+      version_added: 1.6.0
+    pure1_audits:
+      description: Collect audit records from Pure1
+      name: pure1_audits
+      namespace: ''
+      version_added: 1.6.0
+    pure1_buckets:
+      description: Collect object store accounts and their buckets from Pure1
+      name: pure1_buckets
+      namespace: ''
+      version_added: 1.6.0
+    pure1_controllers:
+      description: Collect array controllers information from Pure1
+      name: pure1_controllers
+      namespace: ''
+      version_added: 1.6.0
+    pure1_cves:
+      description: Collect CVEs and the arrays they affect from Pure1
+      name: pure1_cves
+      namespace: ''
+      version_added: 1.6.0
     pure1_drives:
       description: Collect array drives information from Pure1
       name: pure1_drives
       namespace: ''
       version_added: 1.5.0
+    pure1_file_systems:
+      description: Collect file systems information from Pure1
+      name: pure1_file_systems
+      namespace: ''
+      version_added: 1.6.0
+    pure1_fleets:
+      description: Collect fleets and their members from Pure1
+      name: pure1_fleets
+      namespace: ''
+      version_added: 1.6.0
+    pure1_hardware:
+      description: Collect the hardware components of arrays from Pure1
+      name: pure1_hardware
+      namespace: ''
+      version_added: 1.6.0
     pure1_info:
       description: Collect information from Pure1
       name: pure1_info
       namespace: ''
       version_added: 1.0.0
+    pure1_metrics:
+      description: Collect metric data of arrays and their objects from Pure1
+      name: pure1_metrics
+      namespace: ''
+      version_added: 1.6.0
     pure1_network_interfaces:
-      description: Collect array netowrk interface details from Pure1
+      description: Collect array network interface details from Pure1
       name: pure1_network_interfaces
       namespace: ''
       version_added: 1.1.0
@@ -41,6 +86,11 @@ plugins:
       name: pure1_nics
       namespace: ''
       version_added: 1.3.0
+    pure1_pgroup_snapshots:
+      description: Collect replicated protection group snapshots from Pure1
+      name: pure1_pgroup_snapshots
+      namespace: ''
+      version_added: 1.6.0
     pure1_pods:
       description: Collect FlashArray pod information from Pure1
       name: pure1_pods
@@ -51,6 +101,36 @@ plugins:
       name: pure1_ports
       namespace: ''
       version_added: 1.3.0
+    pure1_recommendations:
+      description: Collect the recommendations of Pure1
+      name: pure1_recommendations
+      namespace: ''
+      version_added: 1.6.0
+    pure1_replica_links:
+      description: Collect replica links and replication targets from Pure1
+      name: pure1_replica_links
+      namespace: ''
+      version_added: 1.6.0
+    pure1_security:
+      description: Collect the security assessment of arrays from Pure1
+      name: pure1_security
+      namespace: ''
+      version_added: 1.6.0
+    pure1_simulation:
+      description: Collect the projected load and capacity of arrays from Pure1
+      name: pure1_simulation
+      namespace: ''
+      version_added: 1.6.0
+    pure1_topology_groups:
+      description: Collect the topology groups of fleets from Pure1
+      name: pure1_topology_groups
+      namespace: ''
+      version_added: 1.6.0
+    pure1_volume_metrics:
+      description: Collect volume metrics from Pure1
+      name: pure1_volume_metrics
+      namespace: ''
+      version_added: 1.6.0
     pure1_volumes:
       description: Collect volumes information from Pure1
       name: pure1_volumes
@@ -61,4 +141,4 @@ plugins:
   strategy: {}
   test: {}
   vars: {}
-version: 1.5.1
+version: 1.6.0
