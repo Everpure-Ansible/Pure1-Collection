@@ -8,7 +8,7 @@ these tests are built by the client code of the SDK from its response models,
 and in TestThroughTheSdk from a JSON document in the names of the REST
 reference, which the SDK itself reads. The module was run against Pure1 on
 2026-11-25, and what Pure1 did then is pinned where a test says so: the REST
-version that takes the request, the limit of ten arrays, the text of a
+version that refuses the request, the limit of ten arrays, the text of a
 refusal that names an array by its id, and the shape of a projection (an
 empty unit, fractions, daily points).
 """
@@ -44,12 +44,9 @@ from tests.unit.conftest import (
     valid_response,
 )
 
-# The package of the SDK for the Pure1 REST version the module asks through,
-# and its models: the client of main() is of that package
-PINNED = importlib.import_module(
-    "pypureclient.pure1.Pure1_" + pure1_simulation.REST_VERSION.replace(".", "_")
-)
-PINNED_MODELS = importlib.import_module(PINNED.__name__ + ".models")
+# The Pure1 REST version of the newest client of the SDK, which the module
+# asks through first: "1.7" for the package Pure1_1_7
+NEWEST_VERSION = NEWEST.__name__.rsplit("Pure1_", 1)[1].replace("_", ".")
 DAY = 86400000
 # 2026-11-24 00:00:00 UTC, and a time of that day as time.time() gives it
 MIDNIGHT = 1795478400000
@@ -585,8 +582,7 @@ class TestRequestBody:
         module.warn.assert_not_called()
         # the SDK model of the request takes every field as it is: no field
         # is unknown to it, none has another type, and none is changed
-        for models in (PINNED_MODELS, MODELS):
-            assert models.PlanningSimulationPost(**body).as_request_dict() == body
+        assert MODELS.PlanningSimulationPost(**body).as_request_dict() == body
         # and the body is a document that can be sent
         assert json.loads(json.dumps(body)) == body
         # whatever the options, two requests after the check of get_pure1
@@ -606,7 +602,7 @@ class TestRequestBody:
         )
 
         body = _body(pure1_client)
-        request = PINNED_MODELS.PlanningSimulationPost.__fields__
+        request = MODELS.PlanningSimulationPost.__fields__
         assert set(body) == set(request) - {
             # no what-if step in this release, and Pure1 starts the
             # projection and ends the history at the last midnight itself
@@ -620,17 +616,15 @@ class TestRequestBody:
             assert request[name].type_.__name__ == "StrictInt"
             # an int and no bool, which StrictInt refuses
             assert {type(body[name])} == {int}
-        assert (
-            request["resources"].type_ is PINNED_MODELS.PlanningSimulationArrayReference
-        )
+        assert request["resources"].type_ is MODELS.PlanningSimulationArrayReference
         assert set(body["resources"][0]) == {"name"}
-        assert set(PINNED_MODELS.PlanningSimulationArrayReference.__fields__) == {
+        assert set(MODELS.PlanningSimulationArrayReference.__fields__) == {
             "id",
             "name",
         }
-        assert request["metrics"].type_ is PINNED_MODELS.PlanningSimulationMetricRequest
+        assert request["metrics"].type_ is MODELS.PlanningSimulationMetricRequest
         assert set(body["metrics"][0]) == set(
-            PINNED_MODELS.PlanningSimulationMetricRequest.__fields__
+            MODELS.PlanningSimulationMetricRequest.__fields__
         )
 
     def test_aggregation_without_the_load_is_not_sent(self, pure1_client):
@@ -776,38 +770,31 @@ class TestRequests:
             "post_arrays_simulations": 1,
         }
 
-    def test_client_is_created_for_pure1_rest_1_6(self, pure1_client, client_factory):
-        """Pure1 refused the request on the path of REST 1.7 and answered it
-        on that of REST 1.6 (2026-11-25), whatever py-pure-client has as its
-        newest version"""
+    def test_client_is_created_for_the_newest_pure1_rest_version(
+        self, pure1_client, client_factory
+    ):
+        """A request that Pure1 answers needs one client, of the version
+        that py-pure-client talks when none is asked for"""
         module = _run(pure1_client, [_load()])
 
         module.fail_json.assert_not_called()
         client_factory.assert_called_once()
         assert client_factory.call_args[0] == ()
         arguments = client_factory.call_args[1]
-        assert arguments["version"] == "1.6"
-        assert set(arguments) == {
-            "version",
-            "app_id",
-            "private_key_file",
-            "configuration",
-        }
-        assert pure1_simulation.REST_VERSION == "1.6"
+        assert set(arguments) == {"app_id", "private_key_file", "configuration"}
 
-    def test_client_of_pure1_rest_1_6_has_the_calls_and_the_models(self):
+    def test_newest_client_has_the_calls_and_the_models(self):
         """The stand-in of these tests has the signatures of the newest
         client of py-pure-client and answers with its models: the client
         that main() gets takes the calls as the module makes them, and its
         models have the fields that the module sends and reads"""
-        assert PINNED.__name__ == "pypureclient.pure1.Pure1_1_6"
-        simulate = inspect.signature(PINNED.Client.post_arrays_simulations).parameters
+        simulate = inspect.signature(NEWEST.Client.post_arrays_simulations).parameters
         assert list(simulate)[:2] == ["self", "planning_simulation_post"]
         assert {"filter", "limit"} <= set(
-            inspect.signature(PINNED.Client.get_arrays).parameters
+            inspect.signature(NEWEST.Client.get_arrays).parameters
         )
         fields = {
-            model: set(getattr(PINNED_MODELS, model).__fields__)
+            model: set(getattr(MODELS, model).__fields__)
             for model in (
                 "PlanningSimulationPost",
                 "PlanningSimulationArrayReference",
@@ -843,10 +830,9 @@ class TestRequests:
             },
             "FixedReferenceFqdn": {"id", "name", "resource_type", "fqdn"},
         }
-        # an array of REST 1.6 has every field that pure1_resolve_arrays()
-        # returns (it has no topology group, which this module does not read)
+        # an array has every field that pure1_resolve_arrays() returns
         assert {"id", "name", "fqdn", "os", "model", "version"} <= set(
-            PINNED_MODELS.Array.__fields__
+            MODELS.Array.__fields__
         )
 
     @pytest.mark.parametrize("count", [11, 14])
@@ -1716,6 +1702,280 @@ class TestProjections:
         assert all(warning.endswith(": 1.") for warning in warnings[2:])
 
 
+# What Pure1 answered on the REST 1.7 path (2026-11-25 and 2026-12-03)
+NOT_ACCEPTED_CONTEXT = (
+    'Unrecognized field "resources" (class '
+    "com.purestorage.api.model.resource.Simulation), not marked as ignorable"
+)
+NOT_ACCEPTED_TEXT = "Invalid value: " + NOT_ACCEPTED_CONTEXT
+NO_OLDER_CALL = (
+    "Pure1 does not yet accept the request for a simulation on the REST "
+    "version that the installed py-pure-client asks through, and that "
+    "py-pure-client has no call for Pure1 REST 1.6, where Pure1 answers it. "
+    "Until Pure1 accepts the request the module needs py-pure-client 1.99.0. "
+    "Pure1 answered: " + NOT_ACCEPTED_TEXT
+)
+
+
+class TestOlderRestVersion:
+    """Pure1 refused the request on the path of REST 1.7 and answered it on
+    that of REST 1.6 (2026-11-25 and 2026-12-03). py-pure-client 1.99.0 has
+    a call for REST 1.6 and 1.100.0 has none, so the tests say which of the
+    two the installed one is."""
+
+    def _refused(self, pure1_client, monkeypatch, has_call, *later):
+        """Run a task for array1 whose first simulation Pure1 does not know;
+        later are the answers to the requests after it. Returns the module
+        and the questions asked of pure1_version_has."""
+        asked = []
+
+        def version_has(version, method):
+            asked.append((version, method))
+            return has_call
+
+        monkeypatch.setattr(pure1_simulation, "pure1_version_has", version_has)
+        # the check of get_pure1, the arrays, and the check of a second client
+        pure1_client.get_arrays.side_effect = [
+            valid_response(),
+            valid_response(
+                [
+                    sdk_model(
+                        "Array",
+                        id="array1-id",
+                        name="array1",
+                        fqdn="array1.example.com",
+                    )
+                ]
+            ),
+            valid_response(),
+        ]
+        pure1_client.post_arrays_simulations.side_effect = [
+            error_response(400, "Invalid value", NOT_ACCEPTED_CONTEXT)
+        ] + list(later)
+        module = run_main(
+            pure1_simulation, arrays=["array1"], metrics=["projected_load"]
+        )
+        return module, asked
+
+    def test_request_is_made_again_through_rest_1_6(
+        self, pure1_client, client_factory, monkeypatch
+    ):
+        module, asked = self._refused(
+            pure1_client, monkeypatch, True, _simulation_answer([_load()])
+        )
+
+        module.fail_json.assert_not_called()
+        module.warn.assert_not_called()
+        assert asked == [("1.6", "post_arrays_simulations")]
+        # the second client is one of REST 1.6, with the credentials of the first
+        first, second = client_factory.call_args_list
+        assert "version" not in first[1]
+        assert second[1]["version"] == "1.6"
+        for argument in ("app_id", "private_key_file", "configuration"):
+            assert argument in first[1] and argument in second[1]
+        assert second[1]["app_id"] == first[1]["app_id"]
+        assert second[1]["private_key_file"] == first[1]["private_key_file"]
+        # the same body both times
+        body = {
+            "resources": [{"name": "array1"}],
+            "metrics": [{"name": "projected_load"}],
+        }
+        assert pure1_client.post_arrays_simulations.call_args_list == [
+            ((), {"planning_simulation_post": body}),
+            ((), {"planning_simulation_post": body}),
+        ]
+        # the check of each client and the arrays once
+        assert pure1_client.get_arrays.call_args_list == [
+            ((), {"limit": 0}),
+            ((), {"filter": "name='array1'"}),
+            ((), {"limit": 0}),
+        ]
+        assert _result(module)["arrays"] == {
+            "array1": _array_row(projected_load=LOAD_ROW)
+        }
+
+    def test_no_call_for_rest_1_6_fails_the_task_with_what_to_do(
+        self, pure1_client, client_factory, monkeypatch
+    ):
+        module, asked = self._refused(pure1_client, monkeypatch, False)
+
+        module.fail_json.assert_called_once_with(msg=NO_OLDER_CALL)
+        module.exit_json.assert_not_called()
+        assert asked == [("1.6", "post_arrays_simulations")]
+        # no second client and no second request
+        client_factory.assert_called_once()
+        assert _requests(pure1_client) == {
+            "get_arrays": 2,
+            "post_arrays_simulations": 1,
+        }
+
+    def test_message_without_a_call_is_one_bounded_line(
+        self, pure1_client, monkeypatch
+    ):
+        module, asked = self._refused(pure1_client, monkeypatch, False)
+
+        message = module.fail_json.call_args[1]["msg"]
+        assert "\n" not in message
+        assert message.count("py-pure-client 1.99.0") == 1
+        assert message.endswith("not marked as ignorable")
+
+    @pytest.mark.parametrize(
+        "answer, reason",
+        [
+            pytest.param(
+                error_response(400, "Invalid value", "No projection for array1-id"),
+                " (HTTP 400): Invalid value: No projection for array1",
+                id="refusal of the array",
+            ),
+            pytest.param(
+                error_response(403, "Access denied"),
+                " (HTTP 403): Access denied",
+                id="error answer",
+            ),
+            pytest.param(
+                PureError("token refused"), ": PureError: token refused", id="PureError"
+            ),
+        ],
+    )
+    def test_second_request_that_fails_fails_the_task_with_the_array_named(
+        self, pure1_client, monkeypatch, answer, reason
+    ):
+        module, asked = self._refused(pure1_client, monkeypatch, True, answer)
+
+        module.fail_json.assert_called_once_with(
+            msg="Pure1 request post_arrays_simulations failed" + reason
+        )
+        module.exit_json.assert_not_called()
+        assert pure1_client.post_arrays_simulations.call_count == 2
+
+    def test_second_request_is_not_made_a_third_time(self, pure1_client, monkeypatch):
+        """Pure1 that does not know the body on the older path either"""
+        module, asked = self._refused(
+            pure1_client,
+            monkeypatch,
+            True,
+            error_response(400, "Invalid value", NOT_ACCEPTED_CONTEXT),
+        )
+
+        module.fail_json.assert_called_once_with(msg=FAILED + NOT_ACCEPTED_CONTEXT)
+        assert pure1_client.post_arrays_simulations.call_count == 2
+        assert asked == [("1.6", "post_arrays_simulations")]
+
+    def test_second_client_that_pure1_refuses_fails_the_task(
+        self, pure1_client, client_factory, monkeypatch
+    ):
+        asked = []
+        monkeypatch.setattr(
+            pure1_simulation,
+            "pure1_version_has",
+            lambda version, method: asked.append(version) or True,
+        )
+        pure1_client.get_arrays.side_effect = [
+            valid_response(),
+            valid_response([sdk_model("Array", id="array1-id", name="array1")]),
+            error_response(500, "Internal server error"),
+        ]
+        pure1_client.post_arrays_simulations.side_effect = [
+            error_response(400, "Invalid value", NOT_ACCEPTED_CONTEXT)
+        ]
+
+        module = run_main(pure1_simulation, arrays=["array1"])
+
+        module.fail_json.assert_called_once_with(
+            msg="Pure1 request get_arrays failed (HTTP 500): Internal server error"
+        )
+        assert client_factory.call_count == 2
+        pure1_client.post_arrays_simulations.assert_called_once()
+
+    @pytest.mark.parametrize(
+        "answer, reason",
+        [
+            pytest.param(
+                error_response(400, "Invalid value", "No projection for array1-id"),
+                " (HTTP 400): Invalid value: No projection for array1",
+                id="another refusal",
+            ),
+            pytest.param(
+                error_response(500, "Invalid value", NOT_ACCEPTED_CONTEXT),
+                " (HTTP 500): " + NOT_ACCEPTED_TEXT,
+                id="the same words with another status",
+            ),
+            pytest.param(
+                PureError("Unrecognized field"),
+                ": PureError: Unrecognized field",
+                id="the same words in a raised error",
+            ),
+        ],
+    )
+    def test_any_other_failure_is_not_asked_again(
+        self, pure1_client, client_factory, monkeypatch, answer, reason
+    ):
+        monkeypatch.setattr(
+            pure1_simulation,
+            "pure1_version_has",
+            lambda version, method: pytest.fail("the older version was looked for"),
+        )
+        _known_arrays(pure1_client, "array1")
+        pure1_client.post_arrays_simulations.side_effect = [answer]
+
+        module = run_main(pure1_simulation, arrays=["array1"])
+
+        module.fail_json.assert_called_once_with(
+            msg="Pure1 request post_arrays_simulations failed" + reason
+        )
+        client_factory.assert_called_once()
+
+    def test_answered_request_does_not_look_for_the_older_version(
+        self, pure1_client, client_factory, monkeypatch
+    ):
+        monkeypatch.setattr(
+            pure1_simulation,
+            "pure1_version_has",
+            lambda version, method: pytest.fail("the older version was looked for"),
+        )
+
+        module = _run(pure1_client, [_load()])
+
+        module.fail_json.assert_not_called()
+        client_factory.assert_called_once()
+
+    def test_constants_of_the_older_version(self):
+        assert pure1_simulation.OLDER_VERSION == "1.6"
+        assert pure1_simulation.NOT_ACCEPTED == "Unrecognized field"
+        assert pure1_simulation.NOT_ACCEPTED in NOT_ACCEPTED_CONTEXT
+        assert (
+            pure1_simulation.NO_OLDER_CALL.format("1.6", NOT_ACCEPTED_TEXT)
+            == NO_OLDER_CALL
+        )
+
+    def test_installed_sdk_is_asked_as_it_is(self, pure1_client):
+        """Without a stand-in for pure1_version_has: the task ends in the
+        answer of REST 1.6 where the installed py-pure-client has the call,
+        and in the message where it has none"""
+        has_call = hasattr(
+            importlib.import_module("pypureclient.pure1.Pure1_1_6").Client,
+            "post_arrays_simulations",
+        )
+        pure1_client.get_arrays.side_effect = [
+            valid_response(),
+            valid_response([sdk_model("Array", id="array1-id", name="array1")]),
+            valid_response(),
+        ]
+        pure1_client.post_arrays_simulations.side_effect = [
+            error_response(400, "Invalid value", NOT_ACCEPTED_CONTEXT),
+            _simulation_answer([_load()]),
+        ]
+
+        module = run_main(pure1_simulation, arrays=["array1"])
+
+        if has_call:
+            module.fail_json.assert_not_called()
+            assert pure1_client.post_arrays_simulations.call_count == 2
+        else:
+            module.fail_json.assert_called_once_with(msg=NO_OLDER_CALL)
+            assert pure1_client.post_arrays_simulations.call_count == 1
+
+
 class TestFailures:
     """A request that fails ends the task with one line of the shared helpers."""
 
@@ -2063,11 +2323,11 @@ def _through_the_sdk(wire):
     """
     configuration = Configuration()
     configuration.host = "https://pure1.example.com"
-    # the client of the version the module asks through, as main() has it
-    api_client = PINNED.client.ApiClient(configuration, models_package=PINNED_MODELS)
+    # the client of the version the module asks through first, as main() has it
+    api_client = NEWEST.client.ApiClient(configuration, models_package=MODELS)
     api_client.rest_client = wire
-    planning = PINNED.client.api.PlanningApi(api_client)
-    # api16_arrays_simulations_post_with_http_info in the client of REST 1.6
+    planning = NEWEST.client.api.PlanningApi(api_client)
+    # api17_arrays_simulations_post_with_http_info in the client of REST 1.7
     (function,) = [
         name
         for name in dir(planning)
@@ -2076,7 +2336,7 @@ def _through_the_sdk(wire):
 
     def call(**kwargs):
         response = getattr(planning, function)(**kwargs)
-        return PINNED.Client._create_valid_response(
+        return NEWEST.Client._create_valid_response(
             None, response, _no_later_page, kwargs
         )
 
@@ -2152,9 +2412,12 @@ class TestThroughTheSdk:
         )
 
         (sent,) = wire.sent
-        # the path that Pure1 answered on (2026-11-25): on that of REST 1.7
-        # it refused the same body
-        assert sent["url"] == "https://pure1.example.com/api/1.6/arrays/simulations"
+        # the path of the newest Pure1 REST version of the SDK
+        assert sent["url"] == (
+            "https://pure1.example.com/api/{0}/arrays/simulations".format(
+                NEWEST_VERSION
+            )
+        )
         assert sent["body"] == {
             "resources": [{"name": "array1"}],
             "metrics": [
@@ -2632,19 +2895,35 @@ class TestDocumentation:
             pytest.param(
                 "DOCUMENTATION",
                 "notes",
-                "This module makes the Pure1 REST 1.6 call "
-                "C(post_arrays_simulations), which came with py-pure-client "
-                "1.99.0.",
+                "When this was written Pure1 did not accept the request for a "
+                "simulation on the Pure1 REST 1.7 path and answered it on the "
+                "Pure1 REST 1.6 path, for which py-pure-client 1.99.0 has a "
+                "call and later releases have none.",
                 id="the release of the SDK",
             ),
             pytest.param(
                 "DOCUMENTATION",
                 "notes",
-                "It makes its requests through Pure1 REST 1.6, also where the "
-                "installed py-pure-client knows a newer version, because Pure1 "
-                "did not accept the request for a simulation on the Pure1 REST "
-                "1.7 path when this was written.",
+                "This module makes the Pure1 REST call "
+                "C(post_arrays_simulations), through the newest Pure1 REST "
+                "version that the installed py-pure-client talks.",
                 id="the version of Pure1 REST",
+            ),
+            pytest.param(
+                "DOCUMENTATION",
+                "notes",
+                "Where Pure1 refuses the request for that reason, the module "
+                "asks again through Pure1 REST 1.6 when the installed "
+                "py-pure-client has the call, and fails the task with a "
+                "message that says so when it has not.",
+                id="the older version of Pure1 REST",
+            ),
+            pytest.param(
+                "DOCUMENTATION",
+                "notes",
+                "Asking again through Pure1 REST 1.6 takes a second sign-in and "
+                "one more request.",
+                id="the requests of the older version",
             ),
             pytest.param(
                 "DOCUMENTATION",

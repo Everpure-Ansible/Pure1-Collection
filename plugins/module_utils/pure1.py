@@ -44,6 +44,7 @@ except ImportError:
 
 import collections
 import functools
+import importlib
 import inspect
 import itertools
 import json
@@ -751,6 +752,22 @@ def pure1_require(module, pure_1, method, minimum):
         "Client.{1}(), which the installed py-pure-client{2} does not "
         "have.".format(minimum, method, " " + release if release else "")
     )
+
+
+def pure1_version_has(version, method):
+    """Tell whether py-pure-client has a call for a Pure1 REST version
+
+    version is a Pure1 REST version such as "1.6" and method the name of a
+    method of the client of that version. False when the installed
+    py-pure-client does not know the version, or its client of that version
+    has no such method. No client is created and Pure1 is not asked.
+    """
+    name = "pypureclient.pure1.Pure1_" + version.replace(".", "_")
+    try:
+        client = importlib.import_module(name).Client
+    except Exception:
+        return False
+    return callable(getattr(client, method, None))
 
 
 def _client_arguments(module, app_id, key_file):

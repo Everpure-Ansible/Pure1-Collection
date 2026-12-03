@@ -3822,6 +3822,43 @@ class TestPure1KeepsName:
         assert left_out == 2
 
 
+class TestPure1VersionHas:
+    """pure1_version_has tells whether the SDK has a call for a REST version."""
+
+    def test_call_of_the_newest_version_is_there(self):
+        version = NEWEST.__name__.rsplit("Pure1_", 1)[1].replace("_", ".")
+
+        assert pure1_utils.pure1_version_has(version, "get_arrays") is True
+
+    def test_call_of_an_older_version_is_there(self):
+        assert pure1_utils.pure1_version_has("1.0", "get_arrays") is True
+
+    def test_call_that_a_version_does_not_have(self):
+        # REST 1.7 brought the topology groups
+        assert pure1_utils.pure1_version_has("1.0", "get_topology_groups") is False
+        assert pure1_utils.pure1_version_has("1.0", "get_no_such_things") is False
+
+    def test_version_that_the_sdk_does_not_know(self):
+        assert pure1_utils.pure1_version_has("9.9", "get_arrays") is False
+        assert pure1_utils.pure1_version_has("", "get_arrays") is False
+
+    def test_what_is_no_method_of_the_client_does_not_count(self):
+        assert pure1_utils.pure1_version_has("1.0", "__doc__") is False
+
+    def test_answer_is_the_client_class_of_the_version(self):
+        package = importlib.import_module("pypureclient.pure1.Pure1_1_6")
+
+        for method in ("get_arrays", "get_fleets", "post_arrays_simulations"):
+            assert pure1_utils.pure1_version_has("1.6", method) is hasattr(
+                package.Client, method
+            )
+
+    def test_no_client_is_created(self, client_factory):
+        pure1_utils.pure1_version_has("1.6", "get_arrays")
+
+        client_factory.assert_not_called()
+
+
 class TestPure1Require:
     """pure1_require fails the task on a py-pure-client without the method."""
 

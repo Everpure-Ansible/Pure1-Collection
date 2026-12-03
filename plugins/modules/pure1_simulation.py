@@ -84,13 +84,17 @@ options:
       - Pure1 uses the history of three months when it is not set.
     type: int
 notes:
-  - This module makes the Pure1 REST 1.6 call C(post_arrays_simulations),
-    which came with py-pure-client 1.99.0. It makes its requests through
-    Pure1 REST 1.6, also where the installed py-pure-client knows a newer
-    version, because Pure1 did not accept the request for a simulation on
-    the Pure1 REST 1.7 path when this was written.
+  - This module makes the Pure1 REST call C(post_arrays_simulations), through
+    the newest Pure1 REST version that the installed py-pure-client talks.
+  - When this was written Pure1 did not accept the request for a simulation
+    on the Pure1 REST 1.7 path and answered it on the Pure1 REST 1.6 path,
+    for which py-pure-client 1.99.0 has a call and later releases have none.
+    Where Pure1 refuses the request for that reason, the module asks again
+    through Pure1 REST 1.6 when the installed py-pure-client has the call,
+    and fails the task with a message that says so when it has not.
   - The module makes two requests to Pure1 whatever the options are, one for
-    the arrays of the names and one for the projections.
+    the arrays of the names and one for the projections. Asking again
+    through Pure1 REST 1.6 takes a second sign-in and one more request.
   - Pure1 computes the projections while the request waits for them, and
     py-pure-client waits 15 seconds for the answer to a request. A request
     for one or two arrays took a few seconds when this was written. A task
@@ -517,6 +521,7 @@ from ansible_collections.everpure.pure1.plugins.module_utils.pure1 import (
     pure1_resolve_arrays,
     pure1_response,
     pure1_time,
+    pure1_version_has,
 )
 
 METRICS = ["projected_load", "projected_capacity"]
@@ -528,10 +533,20 @@ DAY = 86400000
 MAX_DAYS = 36500
 # Pure1 refuses a request that names more arrays (seen 2026-11-25)
 MAX_ARRAYS = 10
-# The simulation is asked for through Pure1 REST 1.6. Pure1 refuses the
-# request that py-pure-client sends on the REST 1.7 path ("Unrecognized field
-# resources", seen 2026-11-25) and answers the same request on the 1.6 path.
-REST_VERSION = "1.6"
+# The simulation is asked for through the newest Pure1 REST version of the
+# installed py-pure-client. Pure1 refused the request on the REST 1.7 path
+# ("Unrecognized field resources", seen 2026-11-25 and 2026-12-03) and
+# answered the same request on the 1.6 path, for which py-pure-client 1.99.0
+# has a call and later releases have none.
+OLDER_VERSION = "1.6"
+NOT_ACCEPTED = "Unrecognized field"
+NO_OLDER_CALL = (
+    "Pure1 does not yet accept the request for a simulation on the REST "
+    "version that the installed py-pure-client asks through, and that "
+    "py-pure-client has no call for Pure1 REST {0}, where Pure1 answers it. "
+    "Until Pure1 accepts the request the module needs py-pure-client "
+    "1.99.0. Pure1 answered: {1}"
+)
 
 
 def check_options(module):
@@ -704,20 +719,53 @@ def projection_row(item):
     return row
 
 
+def ask_simulation(module, pure_1, body):
+    """Return the answer of one client to the request for a simulation
+
+    A request that fails raises Pure1RequestError.
+    """
+    return pure1_response(
+        module,
+        "post_arrays_simulations",
+        lambda: pure_1.post_arrays_simulations(planning_simulation_post=body),
+        fail=False,
+    )
+
+
+def simulation_answer(module, pure_1, body, arrays):
+    """Return the answer of Pure1 to the request for a simulation
+
+    The request goes through pure_1, the client of the newest Pure1 REST
+    version. Where Pure1 does not know the body on that path, the request
+    is made again through a client of OLDER_VERSION, if the installed
+    py-pure-client has the call for that version. A request that fails
+    for any other reason, and the second request when it fails, fail the
+    task with the arrays named.
+    """
+    answer = None
+    try:
+        answer = ask_simulation(module, pure_1, body)
+    except Pure1RequestError as error:
+        if error.status_code != 400 or NOT_ACCEPTED not in error.text:
+            module.fail_json(msg=refusal_text(error, arrays))
+        if not pure1_version_has(OLDER_VERSION, "post_arrays_simulations"):
+            module.fail_json(msg=NO_OLDER_CALL.format(OLDER_VERSION, error.text))
+    if answer is None:
+        try:
+            answer = ask_simulation(
+                module, get_pure1(module, version=OLDER_VERSION), body
+            )
+        except Pure1RequestError as error:
+            module.fail_json(msg=refusal_text(error, arrays))
+    return answer
+
+
 def generate_simulation_dict(module, pure_1):
     arrays = pure1_resolve_arrays(module, pure_1, module.params["arrays"])
     body = simulation_body(module, array_names(module, arrays))
     wanted = [metric["name"] for metric in body["metrics"]]
 
-    try:
-        answer = pure1_response(
-            module,
-            "post_arrays_simulations",
-            lambda: pure_1.post_arrays_simulations(planning_simulation_post=body),
-            fail=False,
-        )
-    except Pure1RequestError as error:
-        module.fail_json(msg=refusal_text(error, arrays))
+    answer = simulation_answer(module, pure_1, body, arrays)
     # The answer has one page: a simulation is not listed with a token
     projections = [] if answer.items is None else list(answer.items)
     total = getattr(answer, "total_item_count", None)
@@ -822,7 +870,7 @@ def main():
     )
     module = AnsibleModule(argument_spec, supports_check_mode=True)
     check_options(module)
-    pure_1 = get_pure1(module, version=REST_VERSION)
+    pure_1 = get_pure1(module)
     pure1_require(module, pure_1, "post_arrays_simulations", "1.99.0")
 
     module.exit_json(
