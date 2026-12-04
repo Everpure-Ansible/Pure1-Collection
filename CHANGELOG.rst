@@ -4,6 +4,14 @@ Everpure.Pure1 Release Notes
 
 .. contents:: Topics
 
+v1.6.1
+======
+
+Bugfixes
+--------
+
+- pure1_simulation - with py-pure-client 1.100.0 every task failed with a message that asked for py-pure-client 1.99.0 or later. The request now goes through the newest Pure1 REST version, is made again through Pure1 REST 1.6 where Pure1 refuses it and the installed py-pure-client has that call, and otherwise fails with a message that says which py-pure-client works.
+
 v1.6.0
 ======
 
