@@ -1712,16 +1712,16 @@ NO_OLDER_CALL = (
     "Pure1 does not yet accept the request for a simulation on the REST "
     "version that the installed py-pure-client asks through, and that "
     "py-pure-client has no call for Pure1 REST 1.6, where Pure1 answers it. "
-    "Until Pure1 accepts the request the module needs py-pure-client 1.99.0. "
-    "Pure1 answered: " + NOT_ACCEPTED_TEXT
+    "py-pure-client 1.100.1 has that call, and 1.100.0 has not. Pure1 "
+    "answered: " + NOT_ACCEPTED_TEXT
 )
 
 
 class TestOlderRestVersion:
     """Pure1 refused the request on the path of REST 1.7 and answered it on
-    that of REST 1.6 (2026-11-25 and 2026-12-03). py-pure-client 1.99.0 has
-    a call for REST 1.6 and 1.100.0 has none, so the tests say which of the
-    two the installed one is."""
+    that of REST 1.6 (2026-11-25 and 2026-12-03). py-pure-client 1.99.0 and
+    1.100.1 have a call for REST 1.6 and 1.100.0 has none, so the tests say
+    which kind the installed one is."""
 
     def _refused(self, pure1_client, monkeypatch, has_call, *later):
         """Run a task for array1 whose first simulation Pure1 does not know;
@@ -1816,7 +1816,8 @@ class TestOlderRestVersion:
 
         message = module.fail_json.call_args[1]["msg"]
         assert "\n" not in message
-        assert message.count("py-pure-client 1.99.0") == 1
+        assert message.count("py-pure-client 1.100.1") == 1
+        assert message.count("1.100.0") == 1
         assert message.endswith("not marked as ignorable")
 
     @pytest.mark.parametrize(
@@ -2897,8 +2898,8 @@ class TestDocumentation:
                 "notes",
                 "When this was written Pure1 did not accept the request for a "
                 "simulation on the Pure1 REST 1.7 path and answered it on the "
-                "Pure1 REST 1.6 path, for which py-pure-client 1.99.0 has a "
-                "call and later releases have none.",
+                "Pure1 REST 1.6 path. py-pure-client 1.99.0 and 1.100.1 have a "
+                "call for that path, and 1.100.0 has none.",
                 id="the release of the SDK",
             ),
             pytest.param(

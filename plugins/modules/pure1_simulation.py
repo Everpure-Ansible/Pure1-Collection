@@ -87,8 +87,9 @@ notes:
   - This module makes the Pure1 REST call C(post_arrays_simulations), through
     the newest Pure1 REST version that the installed py-pure-client talks.
   - When this was written Pure1 did not accept the request for a simulation
-    on the Pure1 REST 1.7 path and answered it on the Pure1 REST 1.6 path,
-    for which py-pure-client 1.99.0 has a call and later releases have none.
+    on the Pure1 REST 1.7 path and answered it on the Pure1 REST 1.6 path.
+    py-pure-client 1.99.0 and 1.100.1 have a call for that path, and 1.100.0
+    has none.
     Where Pure1 refuses the request for that reason, the module asks again
     through Pure1 REST 1.6 when the installed py-pure-client has the call,
     and fails the task with a message that says so when it has not.
@@ -536,16 +537,16 @@ MAX_ARRAYS = 10
 # The simulation is asked for through the newest Pure1 REST version of the
 # installed py-pure-client. Pure1 refused the request on the REST 1.7 path
 # ("Unrecognized field resources", seen 2026-11-25 and 2026-12-03) and
-# answered the same request on the 1.6 path, for which py-pure-client 1.99.0
-# has a call and later releases have none.
+# answered the same request on the 1.6 path. py-pure-client 1.99.0 and
+# 1.100.1 have a call for that path, and 1.100.0 has none.
 OLDER_VERSION = "1.6"
 NOT_ACCEPTED = "Unrecognized field"
 NO_OLDER_CALL = (
     "Pure1 does not yet accept the request for a simulation on the REST "
     "version that the installed py-pure-client asks through, and that "
     "py-pure-client has no call for Pure1 REST {0}, where Pure1 answers it. "
-    "Until Pure1 accepts the request the module needs py-pure-client "
-    "1.99.0. Pure1 answered: {1}"
+    "py-pure-client 1.100.1 has that call, and 1.100.0 has not. Pure1 "
+    "answered: {1}"
 )
 
 
